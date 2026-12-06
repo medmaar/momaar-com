@@ -113,6 +113,24 @@
   .srv.sel-trex   { background: rgba(55,138,221,.12); border-color: rgba(55,138,221,.5); color: #85b7eb; }
   .srv.sel-dino   { background: rgba(216,90,48,.12);  border-color: rgba(216,90,48,.5);  color: #f0997b; }
 
+  .opt-row { display: flex; gap: 10px; margin-top: 20px; }
+  .opt { flex: 1; min-width: 0; }
+  .opt-hint { text-transform: none; letter-spacing: 0; font-weight: 400; color: #66668a; }
+  .txt-in {
+    width: 100%;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    font-size: 13px;
+    padding: 10px 12px;
+    outline: none;
+    font-family: inherit;
+  }
+  .txt-in:focus { border-color: rgba(255,255,255,0.25); }
+  .dur-note { font-size: 12px; color: var(--muted); margin-top: 8px; min-height: 0; }
+  .dur-note.warn { color: #f0997b; }
+
   .gen-btn {
     width: 100%;
     margin-top: 20px;
@@ -176,7 +194,7 @@
     font-size: 12.5px;
     line-height: 1.75;
     white-space: pre-wrap;
-    word-break: break-all;
+    overflow-wrap: anywhere;
     color: #c8c8e0;
     max-height: 440px;
     overflow-y: auto;
@@ -244,7 +262,26 @@ http://panel.example.com/get.php?username=def456&password=ghi789&type=m3u_plus&o
       </div>
     </div>
 
-    <button class="gen-btn" id="genBtn" onclick="generate()" disabled>Generate credentials</button>
+    <div class="opt-row">
+      <div class="opt">
+        <div class="field-label">Customer name <span class="opt-hint">(optional)</span></div>
+        <input type="text" id="custName" class="txt-in" placeholder="e.g. John" autocomplete="off">
+      </div>
+      <div class="opt">
+        <div class="field-label">Duration</div>
+        <select id="duration" class="txt-in">
+          <option value="auto" selected>Auto-detect</option>
+          <option value="24 hours">24 hours (trial)</option>
+          <option value="1 month">1 month</option>
+          <option value="3 months">3 months</option>
+          <option value="6 months">6 months</option>
+          <option value="12 months">12 months</option>
+        </select>
+      </div>
+    </div>
+    <div class="dur-note" id="durNote"></div>
+
+    <button class="gen-btn" id="genBtn" onclick="generate()" disabled>Generate email</button>
   </div>
 
   <div class="out-card" id="outCard">
@@ -324,10 +361,69 @@ function parseLink(raw) {
   } catch(_) { return null; }
 }
 
-function generate() {
+// Duration lookup: the panel's Xtream API (via /line-info) gives the line's
+// start and expiry dates; we turn the gap into "1 month", "12 months", etc.
+function hostOf(raw) {
+  try { return new URL(raw).hostname.toLowerCase(); } catch(_) { return ''; }
+}
+
+function durationLabel(createdAt, expDate) {
+  if (!createdAt || !expDate || expDate <= createdAt) return null;
+  const days = (expDate - createdAt) / 86400;
+  if (days <= 2) return Math.round(days * 24) + ' hours';
+  if (days < 25) return Math.round(days) + ' days';
+  const months = Math.max(1, Math.round(days / 30.44));
+  return months === 1 ? '1 month' : months + ' months';
+}
+
+async function detectDuration(link, srv) {
+  const hosts = [hostOf(link.raw)].concat(srv.portals.map(hostOf), [hostOf(srv.m3uBase)]);
+  const tried = new Set();
+  for (const host of hosts) {
+    if (!host || tried.has(host)) continue;
+    tried.add(host);
+    try {
+      const q = new URLSearchParams({ host, username: link.user, password: link.pass });
+      const res = await fetch('/line-info?' + q.toString());
+      const data = await res.json();
+      if (data.ok) {
+        const label = durationLabel(data.created_at, data.exp_date);
+        if (label) return label;
+      }
+    } catch(_) {}
+  }
+  return null;
+}
+
+function buildEmail(name, duration, logins, srv) {
+  let txt = 'Hi' + (name ? ' ' + name : '') + ',\n\n';
+  txt += 'Thank you for choosing our service! ❤️\n\n';
+  txt += 'Your subscription is now active for ' + duration + '.\n\n';
+  txt += 'If you would like us to add or remove any countries, channels, or languages from your playlist, please let us know. We\'d be happy to customize it for you.\n\n';
+  txt += '⭐ SUBSCRIPTION LOGIN DETAILS ⭐\n\n';
+  logins.forEach(({ user, pass, suffix }, idx) => {
+    if (logins.length > 1) txt += '✅ CONNECTION ' + (idx + 1) + ' ✅\n\n';
+    txt += '1️⃣ XTREAM CODES LOGIN\n\n';
+    txt += 'Username: ' + user + '\n';
+    txt += 'Password: ' + pass + '\n\n';
+    srv.portals.forEach((url, i) => {
+      txt += 'Portal URL ' + (i + 1) + ': ' + url + '\n';
+    });
+    txt += '\n2️⃣ M3U LOGIN\n\n';
+    txt += srv.m3uBase + suffix + '\n\n';
+  });
+  txt += 'Our support team is always available if you need any assistance.\n\n';
+  txt += 'Thank you!';
+  return txt;
+}
+
+async function generate() {
   const rawInput = document.getElementById('m3uInput').value.trim();
   const err = document.getElementById('errMsg');
+  const note = document.getElementById('durNote');
   err.style.display = 'none';
+  note.textContent = '';
+  note.className = 'dur-note';
 
   // Split by newlines and filter empty lines
   const lines = rawInput.split('\n').map(l => l.trim()).filter(l => l.length > 0);
@@ -338,7 +434,8 @@ function generate() {
   }
 
   const srv = SERVERS[sel];
-  const parsed = lines.map(l => parseLink(l)).filter(p => p && p.user && p.pass);
+  const parsed = lines.map(l => { const p = parseLink(l); return p && { ...p, raw: l }; })
+                      .filter(p => p && p.user && p.pass);
 
   if (!parsed.length) {
     err.textContent = 'Could not read username/password from the link(s). Make sure URLs contain username= and password=.';
@@ -346,26 +443,25 @@ function generate() {
     return;
   }
 
-  let txt = '⭐ IPTV Subscription ⭐\n\n';
-
-  parsed.forEach(({ user, pass, suffix }, idx) => {
-    if (parsed.length > 1) {
-      txt += '✅✅✅ CONNECTION ' + (idx + 1) + ' ✅✅✅\n\n';
+  let duration = document.getElementById('duration').value;
+  if (duration === 'auto') {
+    const btn = document.getElementById('genBtn');
+    btn.disabled = true;
+    btn.textContent = 'Detecting duration…';
+    const found = await detectDuration(parsed[0], srv);
+    btn.textContent = 'Generate email';
+    checkReady();
+    if (!found) {
+      note.textContent = 'Could not detect the duration from the panel. Pick it in the Duration box and generate again.';
+      note.className = 'dur-note warn';
+      return;
     }
-    txt += '1️⃣ XTREAM CODES LOGIN\n';
-    txt += 'Username: ' + user + '\n';
-    txt += 'Password: ' + pass + '\n';
-    srv.portals.forEach((url, i) => {
-      txt += 'Portal URL' + (srv.portals.length > 1 ? (i+1) : '') + ': ' + url + '\n';
-    });
-    txt += '\n2️⃣ M3U LOGIN\n';
-    txt += srv.m3uBase + suffix;
-    if (idx < parsed.length - 1) {
-      txt += '\n\n========================================\n\n';
-    }
-  });
+    duration = found;
+    note.textContent = 'Detected from the panel: ' + found + '.';
+  }
 
-  txt += '\n\n❤️ Support available 24/7 — reach us on WhatsApp or email whenever you need anything ❤️';
+  const name = document.getElementById('custName').value.trim();
+  const txt = buildEmail(name, duration, parsed, srv);
 
   document.getElementById('outBody').textContent = txt;
   const badge = document.getElementById('srvBadge');
