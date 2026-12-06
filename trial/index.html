@@ -113,7 +113,7 @@
   .srv.sel-trex   { background: rgba(55,138,221,.12); border-color: rgba(55,138,221,.5); color: #85b7eb; }
   .srv.sel-dino   { background: rgba(216,90,48,.12);  border-color: rgba(216,90,48,.5);  color: #f0997b; }
 
-  .opt-row { display: flex; gap: 10px; margin-top: 20px; }
+  .opt-row { display: flex; gap: 10px; margin-top: 16px; }
   .opt { flex: 1; min-width: 0; }
   .opt-hint { text-transform: none; letter-spacing: 0; font-weight: 400; color: #66668a; }
   .txt-in {
@@ -267,15 +267,27 @@ http://panel.example.com/get.php?username=def456&password=ghi789&type=m3u_plus&o
         <div class="field-label">Customer name <span class="opt-hint">(optional)</span></div>
         <input type="text" id="custName" class="txt-in" placeholder="e.g. John" autocomplete="off">
       </div>
+    </div>
+    <div class="opt-row">
       <div class="opt">
         <div class="field-label">Duration</div>
         <select id="duration" class="txt-in">
           <option value="auto" selected>Auto-detect</option>
-          <option value="24 hours">24 hours (trial)</option>
-          <option value="1 month">1 month</option>
-          <option value="3 months">3 months</option>
-          <option value="6 months">6 months</option>
-          <option value="12 months">12 months</option>
+          <option value="24|hours">24 hours (trial)</option>
+          <option value="1|months">1 month</option>
+          <option value="3|months">3 months</option>
+          <option value="6|months">6 months</option>
+          <option value="12|months">12 months</option>
+        </select>
+      </div>
+      <div class="opt">
+        <div class="field-label">Language</div>
+        <select id="lang" class="txt-in">
+          <option value="en" selected>English</option>
+          <option value="de">German</option>
+          <option value="fr">French</option>
+          <option value="no">Norwegian</option>
+          <option value="es">Spanish</option>
         </select>
       </div>
     </div>
@@ -367,13 +379,12 @@ function hostOf(raw) {
   try { return new URL(raw).hostname.toLowerCase(); } catch(_) { return ''; }
 }
 
-function durationLabel(createdAt, expDate) {
+function durationFromDates(createdAt, expDate) {
   if (!createdAt || !expDate || expDate <= createdAt) return null;
   const days = (expDate - createdAt) / 86400;
-  if (days <= 2) return Math.round(days * 24) + ' hours';
-  if (days < 25) return Math.round(days) + ' days';
-  const months = Math.max(1, Math.round(days / 30.44));
-  return months === 1 ? '1 month' : months + ' months';
+  if (days <= 2) return { n: Math.round(days * 24), unit: 'hours' };
+  if (days < 25) return { n: Math.round(days), unit: 'days' };
+  return { n: Math.max(1, Math.round(days / 30.44)), unit: 'months' };
 }
 
 async function detectDuration(link, srv) {
@@ -387,33 +398,89 @@ async function detectDuration(link, srv) {
       const res = await fetch('/line-info?' + q.toString());
       const data = await res.json();
       if (data.ok) {
-        const label = durationLabel(data.created_at, data.exp_date);
-        if (label) return label;
+        const dur = durationFromDates(data.created_at, data.exp_date);
+        if (dur) return dur;
       }
     } catch(_) {}
   }
   return null;
 }
 
-function buildEmail(name, duration, logins, srv) {
-  let txt = 'Hi' + (name ? ' ' + name : '') + ',\n\n';
-  txt += 'Thank you for choosing our service! ❤️\n\n';
-  txt += 'Your subscription is now active for ' + duration + '.\n\n';
-  txt += 'If you would like us to add or remove any countries, channels, or languages from your playlist, please let us know. We\'d be happy to customize it for you.\n\n';
-  txt += '⭐ SUBSCRIPTION LOGIN DETAILS ⭐\n\n';
+// Email text per language. Logins, URLs and emojis stay the same in every language.
+const LANGS = {
+  en: {
+    hi: 'Hi', thanks: 'Thank you for choosing our service! ❤️',
+    active: d => 'Your subscription is now active for ' + d + '.',
+    custom: 'If you would like us to add or remove any countries, channels, or languages from your playlist, please let us know. We\'d be happy to customize it for you.',
+    details: '⭐ SUBSCRIPTION LOGIN DETAILS ⭐', connection: 'CONNECTION',
+    xtream: '1️⃣ XTREAM CODES LOGIN', user: 'Username', pass: 'Password', portal: 'Portal URL',
+    m3u: '2️⃣ M3U LOGIN', support: 'Our support team is always available if you need any assistance.', bye: 'Thank you!',
+    units: { hours: ['hour', 'hours'], days: ['day', 'days'], months: ['month', 'months'] },
+  },
+  de: {
+    hi: 'Hallo', thanks: 'Vielen Dank, dass Sie sich für unseren Service entschieden haben! ❤️',
+    active: d => 'Ihr Abonnement ist jetzt für ' + d + ' aktiv.',
+    custom: 'Wenn Sie möchten, dass wir Länder, Sender oder Sprachen zu Ihrer Playlist hinzufügen oder daraus entfernen, lassen Sie es uns bitte wissen. Wir passen sie gerne für Sie an.',
+    details: '⭐ IHRE ZUGANGSDATEN ⭐', connection: 'VERBINDUNG',
+    xtream: '1️⃣ XTREAM CODES LOGIN', user: 'Benutzername', pass: 'Passwort', portal: 'Portal-URL',
+    m3u: '2️⃣ M3U LOGIN', support: 'Unser Support-Team steht Ihnen jederzeit zur Verfügung, wenn Sie Hilfe benötigen.', bye: 'Vielen Dank!',
+    units: { hours: ['Stunde', 'Stunden'], days: ['Tag', 'Tage'], months: ['Monat', 'Monate'] },
+  },
+  fr: {
+    hi: 'Bonjour', thanks: 'Merci d\'avoir choisi notre service ! ❤️',
+    active: d => 'Votre abonnement est maintenant actif pour ' + d + '.',
+    custom: 'Si vous souhaitez que nous ajoutions ou supprimions des pays, des chaînes ou des langues de votre playlist, n\'hésitez pas à nous le faire savoir. Nous serons ravis de la personnaliser pour vous.',
+    details: '⭐ VOS IDENTIFIANTS D\'ABONNEMENT ⭐', connection: 'LIGNE',
+    xtream: '1️⃣ CONNEXION XTREAM CODES', user: 'Nom d\'utilisateur', pass: 'Mot de passe', portal: 'URL du portail',
+    m3u: '2️⃣ CONNEXION M3U', support: 'Notre équipe d\'assistance est toujours disponible si vous avez besoin d\'aide.', bye: 'Merci !',
+    units: { hours: ['heure', 'heures'], days: ['jour', 'jours'], months: ['mois', 'mois'] },
+  },
+  no: {
+    hi: 'Hei', thanks: 'Takk for at du valgte vår tjeneste! ❤️',
+    active: d => 'Abonnementet ditt er nå aktivt i ' + d + '.',
+    custom: 'Hvis du ønsker at vi legger til eller fjerner land, kanaler eller språk fra spillelisten din, gi oss beskjed. Vi tilpasser den gjerne for deg.',
+    details: '⭐ INNLOGGINGSDETALJER FOR ABONNEMENTET ⭐', connection: 'TILKOBLING',
+    xtream: '1️⃣ XTREAM CODES-INNLOGGING', user: 'Brukernavn', pass: 'Passord', portal: 'Portal-URL',
+    m3u: '2️⃣ M3U-INNLOGGING', support: 'Kundeservice er alltid tilgjengelig hvis du trenger hjelp.', bye: 'Takk!',
+    units: { hours: ['time', 'timer'], days: ['dag', 'dager'], months: ['måned', 'måneder'] },
+  },
+  es: {
+    hi: 'Hola', thanks: '¡Gracias por elegir nuestro servicio! ❤️',
+    active: d => 'Tu suscripción ya está activa por ' + d + '.',
+    custom: 'Si deseas que agreguemos o eliminemos países, canales o idiomas de tu lista de reproducción, por favor avísanos. Estaremos encantados de personalizarla para ti.',
+    details: '⭐ DATOS DE ACCESO DE LA SUSCRIPCIÓN ⭐', connection: 'CONEXIÓN',
+    xtream: '1️⃣ ACCESO XTREAM CODES', user: 'Usuario', pass: 'Contraseña', portal: 'URL del portal',
+    m3u: '2️⃣ ACCESO M3U', support: 'Nuestro equipo de soporte está siempre disponible si necesitas ayuda.', bye: '¡Gracias!',
+    units: { hours: ['hora', 'horas'], days: ['día', 'días'], months: ['mes', 'meses'] },
+  },
+};
+
+function durationText(dur, L) {
+  const forms = L.units[dur.unit];
+  return dur.n + ' ' + (dur.n === 1 ? forms[0] : forms[1]);
+}
+
+function buildEmail(name, dur, logins, srv, lang) {
+  const L = LANGS[lang] || LANGS.en;
+  const sep = lang === 'fr' ? ' : ' : ': ';
+  let txt = L.hi + (name ? ' ' + name : '') + ',\n\n';
+  txt += L.thanks + '\n\n';
+  txt += L.active(durationText(dur, L)) + '\n\n';
+  txt += L.custom + '\n\n';
+  txt += L.details + '\n\n';
   logins.forEach(({ user, pass, suffix }, idx) => {
-    if (logins.length > 1) txt += '✅ CONNECTION ' + (idx + 1) + ' ✅\n\n';
-    txt += '1️⃣ XTREAM CODES LOGIN\n\n';
-    txt += 'Username: ' + user + '\n';
-    txt += 'Password: ' + pass + '\n\n';
+    if (logins.length > 1) txt += '✅ ' + L.connection + ' ' + (idx + 1) + ' ✅\n\n';
+    txt += L.xtream + '\n\n';
+    txt += L.user + sep + user + '\n';
+    txt += L.pass + sep + pass + '\n\n';
     srv.portals.forEach((url, i) => {
-      txt += 'Portal URL ' + (i + 1) + ': ' + url + '\n';
+      txt += L.portal + ' ' + (i + 1) + sep + url + '\n';
     });
-    txt += '\n2️⃣ M3U LOGIN\n\n';
+    txt += '\n' + L.m3u + '\n\n';
     txt += srv.m3uBase + suffix + '\n\n';
   });
-  txt += 'Our support team is always available if you need any assistance.\n\n';
-  txt += 'Thank you!';
+  txt += L.support + '\n\n';
+  txt += L.bye;
   return txt;
 }
 
@@ -443,8 +510,9 @@ async function generate() {
     return;
   }
 
-  let duration = document.getElementById('duration').value;
-  if (duration === 'auto') {
+  const durChoice = document.getElementById('duration').value;
+  let duration;
+  if (durChoice === 'auto') {
     const btn = document.getElementById('genBtn');
     btn.disabled = true;
     btn.textContent = 'Detecting duration…';
@@ -457,11 +525,15 @@ async function generate() {
       return;
     }
     duration = found;
-    note.textContent = 'Detected from the panel: ' + found + '.';
+    note.textContent = 'Detected from the panel: ' + durationText(found, LANGS.en) + '.';
+  } else {
+    const [n, unit] = durChoice.split('|');
+    duration = { n: Number(n), unit };
   }
 
   const name = document.getElementById('custName').value.trim();
-  const txt = buildEmail(name, duration, parsed, srv);
+  const lang = document.getElementById('lang').value;
+  const txt = buildEmail(name, duration, parsed, srv, lang);
 
   document.getElementById('outBody').textContent = txt;
   const badge = document.getElementById('srvBadge');
